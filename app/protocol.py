@@ -1,7 +1,7 @@
-"""上位机通信协议骨架。
+"""上位机二进制通信协议。
 
-帧格式请阅读仓库根目录的 ``PROTOCOL.md``。本文件中的两个 TODO 是通信
-模块的核心考核点：封包和流式拆包。请勿假设一次 ``recv`` 恰好得到一帧。
+帧格式见仓库根目录的 ``PROTOCOL.md``。解析器按流式数据处理，不假设
+一次 ``recv`` 恰好得到一帧。
 """
 
 from dataclasses import dataclass
@@ -44,11 +44,30 @@ class Packet:
     payload: bytes = b""
 
     def encode(self) -> bytes:
-        """TODO 1：按协议生成完整二进制帧。
+        """按协议生成完整二进制帧，并检查长度与参数类型。"""
+        try:
+            command = int(self.command)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("命令字必须是有效的 Command") from exc
+        if command < 0 or command > 0xFF:
+            raise ValueError("命令字必须是一个字节")
 
-        需要完成长度检查、LENGTH 字段和 CHECKSUM 计算。
-        """
-        raise NotImplementedError("请完成 Packet.encode")
+        try:
+            payload = bytes(self.payload)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("PAYLOAD 必须是字节数据") from exc
+
+        # LENGTH 包含 COMMAND 和 PAYLOAD，因此最大 PAYLOAD 长度是 63。
+        body = bytes((command,)) + payload
+        if not 1 <= len(body) <= MAX_BODY_LENGTH:
+            raise ValueError(
+                "LENGTH 必须在 1～{} 字节范围内".format(MAX_BODY_LENGTH)
+            )
+
+        length = len(body)
+        # 校验范围从 LENGTH 字段开始，因此必须把长度字节本身也算进去。
+        checksum = (length + sum(body)) & 0xFF
+        return HEADER + bytes((length,)) + body + bytes((checksum,))
 
 
 class StreamParser:
@@ -63,5 +82,53 @@ class StreamParser:
         self.error_count = 0
 
     def feed(self, data: bytes) -> List[Packet]:
-        """TODO 2：支持半包、粘包、噪声和错误校验后的重新同步。"""
-        raise NotImplementedError("请完成 StreamParser.feed")
+        """把任意分片的数据流转换为完整数据包。"""
+        self._buffer.extend(data)
+        packets = []  # type: List[Packet]
+
+        while True:
+            header_index = self._buffer.find(HEADER)
+            if header_index < 0:
+                # 只保留末尾孤立的 AA，它可能是下一段数据中帧头的前半部分。
+                if self._buffer and self._buffer[-1] == HEADER[0]:
+                    del self._buffer[:-1]
+                else:
+                    self._buffer.clear()
+                break
+
+            if header_index:
+                del self._buffer[:header_index]
+
+            # 帧头之后还需要 LENGTH 字段，当前片段可能尚未到齐。
+            if len(self._buffer) < 3:
+                break
+
+            length = self._buffer[2]
+            if not 1 <= length <= MAX_BODY_LENGTH:
+                self.error_count += 1
+                del self._buffer[0]
+                continue
+
+            frame_length = len(HEADER) + 1 + length + 1
+            if len(self._buffer) < frame_length:
+                break
+
+            body = bytes(self._buffer[3 : 3 + length])
+            expected_checksum = sum(self._buffer[2 : 3 + length]) & 0xFF
+            actual_checksum = self._buffer[3 + length]
+            if expected_checksum != actual_checksum:
+                self.error_count += 1
+                # 只丢掉一个字节，再从后面寻找下一个 AA 55 帧头。
+                del self._buffer[0]
+                continue
+
+            try:
+                command = Command(body[0])
+            except ValueError:
+                self.error_count += 1
+            else:
+                packets.append(Packet(command, body[1:]))
+
+            del self._buffer[:frame_length]
+
+        return packets
