@@ -1,4 +1,4 @@
-"""Intentionally plain PyQt UI for the student assessment."""
+"""PyQt desktop UI for the smart waste sorting assessment."""
 
 import datetime
 from pathlib import Path
@@ -16,6 +16,8 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.worker = worker
         self._processing = False
+        self._progress_total = 0
+        self._last_image = None
         self.count_labels = {}  # type: Dict[str, QtWidgets.QLabel]
         self.bin_labels = {}  # type: Dict[str, QtWidgets.QLabel]
         self._build_ui()
@@ -40,32 +42,51 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_ui(self) -> None:
         self.setWindowTitle("智能垃圾分拣系统 · 招新考核")
         self.resize(1280, 820)
+        self.setMinimumSize(900, 600)
         central = QtWidgets.QWidget()
+        central.setObjectName("centralWidget")
         self.setCentralWidget(central)
         root = QtWidgets.QVBoxLayout(central)
+        root.setContentsMargins(18, 18, 18, 18)
+        root.setSpacing(14)
 
-        header = QtWidgets.QHBoxLayout()
+        header_card = QtWidgets.QFrame()
+        header_card.setObjectName("headerCard")
+        header = QtWidgets.QHBoxLayout(header_card)
+        header.setContentsMargins(22, 16, 22, 16)
+        title_box = QtWidgets.QVBoxLayout()
+        title_box.setSpacing(2)
         title = QtWidgets.QLabel("智能垃圾分拣上位机")
         title.setObjectName("titleLabel")
-        title.setFont(QtGui.QFont("Microsoft YaHei", 18, QtGui.QFont.Bold))
-        header.addWidget(title)
+        title.setFont(QtGui.QFont("Microsoft YaHei", 20, QtGui.QFont.Bold))
+        subtitle = QtWidgets.QLabel("YOLO 视觉识别 · 下位机闭环控制")
+        subtitle.setObjectName("subtitleLabel")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        header.addLayout(title_box)
         header.addStretch(1)
         header.addWidget(QtWidgets.QLabel("系统状态："))
         self.state_label = QtWidgets.QLabel("等待启动")
+        self.state_label.setObjectName("statusPill")
         self.state_label.setMinimumWidth(130)
         header.addWidget(self.state_label)
         header.addWidget(QtWidgets.QLabel("下位机："))
         self.connection_label = QtWidgets.QLabel("未连接")
+        self.connection_label.setObjectName("statusPill")
         self.connection_label.setMinimumWidth(75)
         header.addWidget(self.connection_label)
         header.addWidget(QtWidgets.QLabel("FPS："))
         self.fps_label = QtWidgets.QLabel("0")
+        self.fps_label.setObjectName("fpsLabel")
         self.fps_label.setMinimumWidth(35)
         header.addWidget(self.fps_label)
-        root.addLayout(header)
+        root.addWidget(header_card)
 
         status_group = QtWidgets.QGroupBox("输入与模型")
+        status_group.setObjectName("panelCard")
         status_layout = QtWidgets.QGridLayout(status_group)
+        status_layout.setHorizontalSpacing(18)
+        status_layout.setVerticalSpacing(8)
         status_layout.addWidget(QtWidgets.QLabel("当前输入"), 0, 0)
         self.source_label = QtWidgets.QLabel("正在打开默认考核视频…")
         self.source_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
@@ -76,19 +97,34 @@ class MainWindow(QtWidgets.QMainWindow):
         root.addWidget(status_group)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
         vision_group = QtWidgets.QGroupBox("目标检测画面")
+        vision_group.setObjectName("panelCard")
         vision_layout = QtWidgets.QVBoxLayout(vision_group)
         self.camera_label = QtWidgets.QLabel("导入视频或打开摄像头，然后点击“开始识别”")
+        self.camera_label.setObjectName("videoStage")
         self.camera_label.setAlignment(QtCore.Qt.AlignCenter)
-        self.camera_label.setMinimumSize(760, 470)
+        self.camera_label.setMinimumSize(480, 300)
         self.camera_label.setFrameShape(QtWidgets.QFrame.Box)
         vision_layout.addWidget(self.camera_label)
+        progress_layout = QtWidgets.QHBoxLayout()
+        self.progress_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.progress_slider.setRange(0, 0)
+        self.progress_slider.setEnabled(False)
+        self.progress_label = QtWidgets.QLabel("视频进度：0 / 0 帧")
+        self.progress_label.setMinimumWidth(150)
+        progress_layout.addWidget(self.progress_slider, 1)
+        progress_layout.addWidget(self.progress_label)
+        vision_layout.addLayout(progress_layout)
         splitter.addWidget(vision_group)
 
         information = QtWidgets.QWidget()
+        information.setObjectName("infoColumn")
+        information.setMinimumWidth(320)
         info_layout = QtWidgets.QVBoxLayout(information)
 
         result_group = QtWidgets.QGroupBox("当前 YOLO 识别结果")
+        result_group.setObjectName("panelCard")
         result_layout = QtWidgets.QFormLayout(result_group)
         self.class_label = QtWidgets.QLabel("—")
         self.waste_label = QtWidgets.QLabel("—")
@@ -99,6 +135,7 @@ class MainWindow(QtWidgets.QMainWindow):
         info_layout.addWidget(result_group)
 
         stats_group = QtWidgets.QGroupBox("下位机确认后的分类统计")
+        stats_group.setObjectName("panelCard")
         stats_layout = QtWidgets.QGridLayout(stats_group)
         stats_layout.addWidget(QtWidgets.QLabel("垃圾类别"), 0, 0)
         stats_layout.addWidget(QtWidgets.QLabel("数量"), 0, 1)
@@ -120,6 +157,7 @@ class MainWindow(QtWidgets.QMainWindow):
         info_layout.addWidget(stats_group)
 
         communication_group = QtWidgets.QGroupBox("下位机通信日志（TX / RX）")
+        communication_group.setObjectName("panelCard")
         communication_layout = QtWidgets.QVBoxLayout(communication_group)
         self.log_browser = QtWidgets.QPlainTextEdit()
         self.log_browser.setReadOnly(True)
@@ -131,13 +169,19 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.setStretchFactor(1, 2)
         root.addWidget(splitter, 1)
 
-        controls = QtWidgets.QGroupBox("运行控制（布局与视觉样式由学员继续优化）")
+        controls = QtWidgets.QGroupBox("运行控制")
+        controls.setObjectName("panelCard")
         controls_layout = QtWidgets.QHBoxLayout(controls)
         self.video_button = QtWidgets.QPushButton("导入视频")
         self.camera_button = QtWidgets.QPushButton("打开摄像头")
         self.start_button = QtWidgets.QPushButton("开始识别")
         self.reset_button = QtWidgets.QPushButton("重置统计")
         self.quit_button = QtWidgets.QPushButton("退出")
+        self.video_button.setObjectName("quietButton")
+        self.camera_button.setObjectName("quietButton")
+        self.start_button.setObjectName("primaryButton")
+        self.reset_button.setObjectName("quietButton")
+        self.quit_button.setObjectName("dangerButton")
         controls_layout.addWidget(self.video_button)
         controls_layout.addWidget(self.camera_button)
         controls_layout.addStretch(1)
@@ -146,15 +190,43 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_layout.addWidget(self.quit_button)
         root.addWidget(controls)
 
-        # The UI is complete but intentionally restrained: visual hierarchy,
-        # responsive layout and interaction polish remain assessment work.
         self.setStyleSheet(
-            "QMainWindow { background: #f4f5f7; }"
-            "QGroupBox { font-weight: bold; margin-top: 8px; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
-            "QPushButton { min-width: 105px; min-height: 34px; }"
-            "QPlainTextEdit { background: white; font-family: Consolas, monospace; }"
-            "#titleLabel { color: #263238; }"
+            "QMainWindow, QWidget#centralWidget { background: #eef2f7; color: #1e293b; }"
+            "QFrame#headerCard { background: #0f172a; border-radius: 16px; }"
+            "QLabel { color: #1e293b; }"
+            "QFrame#headerCard QLabel { color: #cbd5e1; }"
+            "#titleLabel { color: #ffffff; }"
+            "#subtitleLabel { color: #94a3b8; font-size: 12px; }"
+            "QLabel#statusPill { background: #1e293b; color: #e2e8f0;"
+            " border-radius: 10px; padding: 5px 10px; font-weight: 600; }"
+            "QLabel#fpsLabel { background: #164e63; color: #cffafe;"
+            " border-radius: 10px; padding: 5px 10px; font-weight: 700; }"
+            "QGroupBox#panelCard { background: #ffffff; border: 1px solid #dbe3ee;"
+            " border-radius: 12px; margin-top: 10px; padding: 15px 12px 12px 12px;"
+            " font-weight: 600; color: #334155; }"
+            "QGroupBox#panelCard::title { subcontrol-origin: margin; left: 14px;"
+            " padding: 0 6px; background: #ffffff; }"
+            "QLabel#videoStage { background: #0b1220; color: #94a3b8;"
+            " border: 1px solid #1e293b; border-radius: 10px; }"
+            "QPushButton { min-width: 108px; min-height: 36px; border-radius: 8px;"
+            " padding: 4px 12px; font-weight: 600; border: 1px solid #cbd5e1;"
+            " background: #ffffff; color: #334155; }"
+            "QPushButton:hover { background: #f8fafc; border-color: #94a3b8; }"
+            "QPushButton:pressed { background: #e2e8f0; }"
+            "QPushButton#primaryButton { background: #0f766e; border-color: #0f766e;"
+            " color: #ffffff; }"
+            "QPushButton#primaryButton:hover { background: #0d9488; }"
+            "QPushButton#dangerButton { color: #b91c1c; border-color: #fecaca; }"
+            "QPushButton#dangerButton:hover { background: #fef2f2; }"
+            "QPushButton#quietButton { background: #f8fafc; }"
+            "QSlider::groove:horizontal { height: 6px; background: #e2e8f0;"
+            " border-radius: 3px; }"
+            "QSlider::sub-page:horizontal { background: #0f766e; border-radius: 3px; }"
+            "QSlider::handle:horizontal { background: #ffffff; border: 2px solid #0f766e;"
+            " width: 16px; margin: -6px 0; border-radius: 8px; }"
+            "QPlainTextEdit { background: #0f172a; color: #d7e4f5; border: none;"
+            " border-radius: 8px; padding: 8px; font-family: Consolas, monospace; }"
+            "QSplitter::handle { background: transparent; width: 8px; }"
         )
 
     def _connect_signals(self) -> None:
@@ -163,27 +235,59 @@ class MainWindow(QtWidgets.QMainWindow):
         self.start_button.clicked.connect(self.toggle_processing)
         self.reset_button.clicked.connect(self.worker.request_reset)
         self.quit_button.clicked.connect(self.close)
+        self.progress_slider.sliderReleased.connect(self.seek_video)
         self.worker.frame_ready.connect(self.update_frame)
-        self.worker.state_changed.connect(self.state_label.setText)
+        self.worker.state_changed.connect(self.update_state)
         self.worker.counts_changed.connect(self.update_counts)
         self.worker.bins_changed.connect(self.update_bins)
         self.worker.detection_changed.connect(self.update_detection)
         self.worker.model_changed.connect(self.model_label.setText)
         self.worker.source_changed.connect(self.source_label.setText)
         self.worker.source_finished.connect(self.on_source_finished)
+        self.worker.source_error.connect(self.show_source_error)
         self.worker.log_message.connect(self.append_log)
         self.worker.connection_changed.connect(self.update_connection)
         self.worker.fps_changed.connect(lambda value: self.fps_label.setText("{:.0f}".format(value)))
+        self.worker.progress_changed.connect(self.update_progress)
 
     @QtCore.pyqtSlot()
     def import_video(self) -> None:
-        """TODO 8：弹出视频选择框并调用 worker.request_source。"""
-        self.append_log("TODO：请完成视频导入功能")
+        """选择视频文件并请求后台切换图像源。"""
+        default_dir = str(Path.cwd() / "assets")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            "选择待识别视频",
+            default_dir,
+            "视频文件 (*.mp4 *.avi *.mov *.mkv);;所有文件 (*)",
+        )
+        if not path:
+            return
+        if not Path(path).is_file():
+            QtWidgets.QMessageBox.warning(self, "视频不存在", "所选视频文件不存在。")
+            return
+
+        self._set_processing(False)
+        self.worker.request_source("video", path)
+        self.append_log("准备导入视频：{}".format(path))
 
     @QtCore.pyqtSlot()
     def open_camera(self) -> None:
-        """TODO 9：选择/打开摄像头并调用 worker.request_source。"""
-        self.append_log("TODO：请完成摄像头输入功能")
+        """选择摄像头编号并请求后台打开实时输入。"""
+        camera_index, accepted = QtWidgets.QInputDialog.getInt(
+            self,
+            "打开摄像头",
+            "摄像头编号：",
+            0,
+            0,
+            16,
+            1,
+        )
+        if not accepted:
+            return
+
+        self._set_processing(False)
+        self.worker.request_source("camera", str(camera_index))
+        self.append_log("准备打开摄像头 {}".format(camera_index))
 
     def _set_processing(self, enabled: bool) -> None:
         self._processing = enabled
@@ -204,9 +308,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self._processing = False
         self.start_button.setText("重新播放")
 
+    @QtCore.pyqtSlot(str)
+    def show_source_error(self, message: str) -> None:
+        self._processing = False
+        self.start_button.setText("开始识别")
+        QtWidgets.QMessageBox.warning(self, "图像源错误", message)
+
+    @QtCore.pyqtSlot()
+    def seek_video(self) -> None:
+        if self._progress_total > 0:
+            self.worker.request_seek(self.progress_slider.value())
+
+    @QtCore.pyqtSlot(int, int)
+    def update_progress(self, current: int, total: int) -> None:
+        self._progress_total = total
+        if total <= 0:
+            self.progress_slider.setEnabled(False)
+            self.progress_slider.setRange(0, 0)
+            self.progress_label.setText("视频进度：实时画面")
+            return
+
+        maximum = max(0, total - 1)
+        shown = min(max(0, current), maximum)
+        self.progress_slider.setEnabled(True)
+        self.progress_slider.setRange(0, maximum)
+        self.progress_slider.blockSignals(True)
+        self.progress_slider.setValue(shown)
+        self.progress_slider.blockSignals(False)
+        self.progress_label.setText(
+            "视频进度：{} / {} 帧".format(shown, total)
+        )
+
     @QtCore.pyqtSlot(QtGui.QImage)
     def update_frame(self, image: QtGui.QImage) -> None:
-        pixmap = QtGui.QPixmap.fromImage(image)
+        self._last_image = image
+        self._render_frame()
+
+    def _render_frame(self) -> None:
+        if self._last_image is None:
+            return
+        pixmap = QtGui.QPixmap.fromImage(self._last_image)
         self.camera_label.setPixmap(
             pixmap.scaled(
                 self.camera_label.size(),
@@ -245,13 +386,38 @@ class MainWindow(QtWidgets.QMainWindow):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.log_browser.appendPlainText("[{}] {}".format(timestamp, message))
 
+    @QtCore.pyqtSlot(str)
+    def update_state(self, text: str) -> None:
+        self.state_label.setText(text)
+        if "异常" in text or "错误" in text:
+            background, foreground = "#7f1d1d", "#fecaca"
+        elif "暂停" in text:
+            background, foreground = "#78350f", "#fde68a"
+        elif "完成" in text:
+            background, foreground = "#1e3a8a", "#dbeafe"
+        else:
+            background, foreground = "#134e4a", "#ccfbf1"
+        self.state_label.setStyleSheet(
+            "background: {}; color: {}; border-radius: 10px;"
+            " padding: 5px 10px; font-weight: 600;".format(background, foreground)
+        )
+
     @QtCore.pyqtSlot(bool)
     def update_connection(self, connected: bool) -> None:
         self.connection_label.setText("已连接" if connected else "未连接")
-        self.connection_label.setStyleSheet("color: #2e7d32;" if connected else "color: #c62828;")
+        background = "#14532d" if connected else "#7f1d1d"
+        foreground = "#dcfce7" if connected else "#fecaca"
+        self.connection_label.setStyleSheet(
+            "background: {}; color: {}; border-radius: 10px;"
+            " padding: 5px 10px; font-weight: 600;".format(background, foreground)
+        )
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._render_frame()
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         self.worker.stop()
-        if not self.worker.wait(5000):
+        if not self.worker.wait(10000):
             self.append_log("工作线程未在规定时间内退出")
         event.accept()

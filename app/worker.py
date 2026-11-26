@@ -37,9 +37,11 @@ class SortingWorker(QtCore.QThread):
     model_changed = QtCore.pyqtSignal(str)
     source_changed = QtCore.pyqtSignal(str)
     source_finished = QtCore.pyqtSignal()
+    source_error = QtCore.pyqtSignal(str)
     log_message = QtCore.pyqtSignal(str)
     connection_changed = QtCore.pyqtSignal(bool)
     fps_changed = QtCore.pyqtSignal(float)
+    progress_changed = QtCore.pyqtSignal(int, int)
 
     def __init__(
         self,
@@ -69,6 +71,7 @@ class SortingWorker(QtCore.QThread):
         self._settings_lock = threading.Lock()
         self._reset_requested = False
         self._restart_requested = False
+        self._seek_requested = None
         self._source_change = None
         self._controller = None  # type: Optional[SortingController]
         self._source = None  # type: Optional[FrameSource]
@@ -109,6 +112,10 @@ class SortingWorker(QtCore.QThread):
         with self._settings_lock:
             self._source_change = (kind, value)
 
+    def request_seek(self, frame_index: int) -> None:
+        with self._settings_lock:
+            self._seek_requested = int(frame_index)
+
     def stop(self) -> None:
         self._stop_event.set()
         self._running_event.set()
@@ -131,6 +138,8 @@ class SortingWorker(QtCore.QThread):
             self._reset_requested = False
             restart_requested = self._restart_requested
             self._restart_requested = False
+            seek_requested = self._seek_requested
+            self._seek_requested = None
             source_change = self._source_change
             self._source_change = None
 
@@ -140,7 +149,9 @@ class SortingWorker(QtCore.QThread):
             try:
                 new_source = create_frame_source(*source_change)
             except Exception as exc:
-                self.log_message.emit("切换图像源失败：{}".format(exc))
+                message = "切换图像源失败：{}".format(exc)
+                self.log_message.emit(message)
+                self.source_error.emit(message)
             else:
                 old_source, self._source = self._source, new_source
                 if old_source is not None:
@@ -149,10 +160,30 @@ class SortingWorker(QtCore.QThread):
                 self.source_changed.emit(new_source.display_name)
                 self.detection_changed.emit(None)
                 self.log_message.emit("图像源已切换：{}".format(new_source.display_name))
+                self._emit_progress()
         if restart_requested and self._source is not None:
             if self._source.restart():
                 self._at_video_end = False
                 self.log_message.emit("视频已从头开始")
+                self._emit_progress()
+        if seek_requested is not None and self._source is not None:
+            seek = getattr(self._source, "seek_frame", None)
+            if seek is None:
+                self.log_message.emit("当前输入源不支持跳转")
+            elif seek(seek_requested):
+                self._at_video_end = False
+                self.log_message.emit("已跳转到第 {} 帧".format(seek_requested))
+                self._emit_progress()
+            else:
+                self.log_message.emit("跳转失败：帧序号 {}".format(seek_requested))
+
+    def _emit_progress(self) -> None:
+        if self._source is None or self._source.kind != "video":
+            self.progress_changed.emit(0, 0)
+            return
+        current = int(getattr(self._source, "current_frame", 0))
+        total = int(getattr(self._source, "frame_count", 0))
+        self.progress_changed.emit(max(0, current), max(0, total))
 
     @staticmethod
     def _to_qimage(frame) -> QtGui.QImage:
@@ -207,6 +238,7 @@ class SortingWorker(QtCore.QThread):
             self._source = create_frame_source(self.source_kind, self.source_value)
             self.source_changed.emit(self._source.display_name)
             self.log_message.emit("图像源已打开：{}".format(self._source.display_name))
+            self._emit_progress()
 
             while not self._stop_event.is_set():
                 now = time.monotonic()
@@ -219,7 +251,11 @@ class SortingWorker(QtCore.QThread):
                         self.log_message.emit("等待{}：{}".format(connection_name, exc))
 
                 if transport.connected != previous_connection:
+                    if previous_connection and not transport.connected:
+                        self.log_message.emit("下位机连接已断开，等待重新连接")
                     previous_connection = transport.connected
+                    if transport.connected:
+                        self._controller.recover_after_reconnect()
                     self.connection_changed.emit(previous_connection)
 
                 self._apply_requests()
@@ -232,12 +268,24 @@ class SortingWorker(QtCore.QThread):
                 ok, frame = self._source.read() if self._source is not None else (False, None)
                 if not ok or frame is None:
                     if self._source is not None and self._source.kind == "video":
-                        self._at_video_end = True
                         self._running_event.clear()
                         self.detection_changed.emit(None)
-                        self.source_finished.emit()
-                        self.state_changed.emit("视频播放完成")
-                        self.log_message.emit("视频播放完成，再次开始可从头播放")
+                        read_error = getattr(self._source, "last_error", None)
+                        if read_error:
+                            self._at_video_end = False
+                            self.state_changed.emit("视频读取失败")
+                            self.log_message.emit(read_error)
+                            self.source_error.emit(read_error)
+                            self._emit_progress()
+                        else:
+                            self._at_video_end = True
+                            self.source_finished.emit()
+                            self.state_changed.emit("视频播放完成")
+                            self.log_message.emit("视频播放完成，再次开始可从头播放")
+                            self.progress_changed.emit(
+                                int(getattr(self._source, "frame_count", 0)),
+                                int(getattr(self._source, "frame_count", 0)),
+                            )
                     else:
                         self.log_message.emit("摄像头读取失败")
                         self.msleep(200)
@@ -255,6 +303,7 @@ class SortingWorker(QtCore.QThread):
 
                 self._draw_detections(frame, detections)
                 self.frame_ready.emit(self._to_qimage(frame))
+                self._emit_progress()
 
                 completed = time.monotonic()
                 frame_times.append(completed)
