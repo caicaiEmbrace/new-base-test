@@ -33,22 +33,51 @@ class VideoFileSource:
         self.duration_seconds = (
             self.frame_count / self.source_fps if self.source_fps > 0 else 0.0
         )
+        self.last_error = None  # type: Optional[str]
 
     @property
     def current_frame(self) -> int:
+        if self.cap is None:
+            return 0
         return int(self.cap.get(cv2.CAP_PROP_POS_FRAMES))
 
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
-        """TODO 10：读取下一帧，正确处理视频结尾和解码失败。"""
-        return False, None
+        """读取下一帧，并在读取失败时记录原因。"""
+        if self.cap is None or not self.cap.isOpened():
+            self.last_error = "视频资源已关闭"
+            return False, None
+        ok, frame = self.cap.read()
+        if not ok or frame is None:
+            if self.frame_count <= 0 or self.current_frame >= self.frame_count:
+                self.last_error = None
+            else:
+                self.last_error = (
+                    "视频在第 {} 帧附近解码失败".format(self.current_frame)
+                )
+            return False, None
+        self.last_error = None
+        return True, frame
 
     def seek_frame(self, frame_index: int) -> bool:
-        """TODO 11：校验范围并跳转到指定帧。"""
-        return False
+        """校验范围并跳转到指定帧。"""
+        if isinstance(frame_index, bool) or not isinstance(frame_index, int):
+            return False
+        if frame_index < 0:
+            return False
+        if self.frame_count > 0 and frame_index >= self.frame_count:
+            return False
+        if self.cap is None or not self.cap.isOpened():
+            return False
+        moved = bool(self.cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index))
+        if moved:
+            self.last_error = None
+        return moved
 
     def restart(self) -> bool:
         """从第 0 帧重新播放。"""
         return self.seek_frame(0)
 
     def release(self) -> None:
-        self.cap.release()
+        if self.cap is not None:
+            self.cap.release()
+            self.cap = None
